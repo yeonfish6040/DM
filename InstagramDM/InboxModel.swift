@@ -60,6 +60,7 @@ final class InboxModel: ObservableObject {
     @Published private(set) var isFocused = false
     private var work: Task<Void, Never>?
     private var watchDelay: Task<Void, Never>?
+    private var foregroundRefreshUntil: ContinuousClock.Instant?
     private var receiptProbe: (thread: String, until: ContinuousClock.Instant)?
     private var pagination: Task<Void, Never>?
     private var historyPagination: Task<Void, Never>?
@@ -143,6 +144,7 @@ final class InboxModel: ObservableObject {
         guard focused != isFocused else { return }
         isFocused = focused
         if !focused {
+            foregroundRefreshUntil = nil
             pagination?.cancel()
             historyPagination?.cancel()
         }
@@ -152,6 +154,14 @@ final class InboxModel: ObservableObject {
                 do {
                     try Task.checkCancellation()
                     try await browser.setConversationVisible(focused)
+                    try Task.checkCancellation()
+                    guard let self else { return }
+                    tabSwitch = nil
+                    if focused {
+                        // Instagram can apply queued updates after the tab has thawed.
+                        foregroundRefreshUntil = .now + .seconds(3)
+                        watchDelay?.cancel()
+                    }
                 } catch {
                     guard let self, !Task.isCancelled else { return }
                     if focused { reload() } else { pause() }
@@ -442,6 +452,7 @@ final class InboxModel: ObservableObject {
         historyPagination?.cancel()
         tabSwitch?.cancel()
         tabSwitch = nil
+        foregroundRefreshUntil = nil
         browser?.suspend()
         guard let executable else { state = .needsBrowser; return }
         guard isFocused else { state = .paused; return }
@@ -519,12 +530,13 @@ final class InboxModel: ObservableObject {
         var sawEmptyTranscript = false
         var resetMessageWindow = !waitingForThread
         while !Task.isCancelled {
-            if !isFocused && state == .ready {
-                try await Task.sleep(for: .milliseconds(350))
+            if state == .ready && (!isFocused || tabSwitch != nil) {
+                try await waitForNextSnapshot(after: .milliseconds(350))
                 continue
             }
             let result = try? await browser.snapshot()
             try Task.checkCancellation()
+            if state == .ready && (!isFocused || tabSwitch != nil) { continue }
             if let result, result.loginRequired {
                 browser.suspend()
                 stopNotificationPolling()
@@ -574,17 +586,22 @@ final class InboxModel: ObservableObject {
                 throw SessionError.unavailable("Could not load Instagram DMs.")
             }
             let probingReceipt = receiptProbe.map { $0.thread == selectedThread && $0.until > .now } == true
-            let delay = state == .connecting ? 300 : (probingReceipt ? 350 : 1700)
-            let sleep = Task<Void, Never> { try? await Task.sleep(for: .milliseconds(delay)) }
-            watchDelay = sleep
-            await withTaskCancellationHandler {
-                await sleep.value
-            } onCancel: {
-                sleep.cancel()
-            }
-            try Task.checkCancellation()
-            watchDelay = nil
+            let catchingUp = foregroundRefreshUntil.map { $0 > .now } == true
+            let delay = catchingUp ? 200 : (state == .connecting ? 300 : (probingReceipt ? 350 : 1700))
+            try await waitForNextSnapshot(after: .milliseconds(delay))
         }
+    }
+
+    private func waitForNextSnapshot(after delay: Duration) async throws {
+        let sleep = Task<Void, Never> { try? await Task.sleep(for: delay) }
+        watchDelay = sleep
+        await withTaskCancellationHandler {
+            await sleep.value
+        } onCancel: {
+            sleep.cancel()
+        }
+        try Task.checkCancellation()
+        watchDelay = nil
     }
 
     private static func isTyping(_ preview: String?) -> Bool {
@@ -828,6 +845,7 @@ final class InboxModel: ObservableObject {
         historyPagination?.cancel()
         tabSwitch?.cancel()
         tabSwitch = nil
+        foregroundRefreshUntil = nil
         browser?.suspend()
         if selectedThread == nil { selected = nil }
         switch state {

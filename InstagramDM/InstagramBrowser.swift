@@ -471,6 +471,7 @@ final class InstagramBrowser {
         try Task.checkCancellation()
         guard target == self.target else { throw SessionError.paused }
         _ = try await devTools.call("Target.activateTarget", ["targetId": destination])
+        try Task.checkCancellation()
         if visible, target == self.target {
             _ = try await command("Page.setWebLifecycleState", ["state": "active"])
         }
