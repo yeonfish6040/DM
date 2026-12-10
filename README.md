@@ -6,7 +6,7 @@ Instagram 웹 DM에 연결하는 macOS용 SwiftUI 앱입니다. macOS 14 이상�
 
 ## 설치와 실행
 
-1. Mac에 맞는 DMG를 열고 `InstagramDM.app`을 **응용 프로그램**으로 드래그합니다. [Apple Silicon](https://github.com/yeonfish6040/DM/releases/download/v0.2.1/InstagramDM-0.2.1-macOS-arm64.dmg) · [Intel](https://github.com/yeonfish6040/DM/releases/download/v0.2.1/InstagramDM-0.2.1-macOS-x86_64.dmg)
+1. Mac에 맞는 DMG를 열고 `InstagramDM.app`을 **응용 프로그램**으로 드래그합니다. [Apple Silicon](https://github.com/yeonfish6040/DM/releases/download/v0.2.2/InstagramDM-0.2.2-macOS-arm64.dmg) · [Intel](https://github.com/yeonfish6040/DM/releases/download/v0.2.2/InstagramDM-0.2.2-macOS-x86_64.dmg)
 2. 처음 실행하면 앱 언어를 선택합니다. 기본값은 **시스템 언어**이며, **한국어** 또는 **English**를 직접 선택할 수도 있습니다. 이후에는 앱 메뉴의 **언어…**에서 변경합니다.
 3. **Instagram 로그인**을 누릅니다. 휴대폰 패스키를 사용하려면 **패스키로 로그인…**을 눌러 Chromium에서 Instagram의 QR 코드를 표시하고 휴대폰으로 스캔합니다. 로그인 후 앱이 받은편지함을 엽니다.
 
