@@ -118,6 +118,7 @@ struct Message: Identifiable, Decodable, Equatable {
     private(set) var senderKey: String?
     let avatarURL: URL?
     let outgoing: Bool
+    private(set) var receiptTimestampMs: Int64?
     private(set) var historyOffset: Double
     private var parsedReactions: [MessageReaction]?
     private(set) var delivery: Delivery?
@@ -158,12 +159,21 @@ extension Message {
         return true
     }
 
-    static func receiptMarker(in messages: [Message], networkReaders: [String: Set<String>]) -> ReceiptMarker? {
+    static func receiptMarker(in messages: [Message], networkReaders: [String: Set<String>],
+                              web: WebReadReceiptContext?, realtimeWatermarks: [String: Int64]) -> ReceiptMarker? {
+        let watermarks = (web?.watermarks ?? [:]).merging(realtimeWatermarks, uniquingKeysWith: max)
         var latestSent: Message?
         for message in messages.reversed() where message.outgoing && message.delivery == nil {
             if latestSent == nil { latestSent = message }
-            let readers = Set(message.readers).union(message.itemID.flatMap { networkReaders[$0] } ?? [])
-            if message.seen || !readers.isEmpty {
+            var readers = Set(message.readers).union(message.itemID.flatMap { networkReaders[$0] } ?? [])
+            var hasWatermark = false
+            if let web, let timestamp = message.receiptTimestampMs {
+                for (participant, watermark) in watermarks where participant != web.viewerID && watermark >= timestamp {
+                    hasWatermark = true
+                    if let name = web.names[participant] { readers.insert(name) }
+                }
+            }
+            if message.seen || hasWatermark || !readers.isEmpty {
                 return ReceiptMarker(messageID: message.id, read: true, readers: readers.sorted())
             }
         }
@@ -274,6 +284,7 @@ extension Message {
             updated.browserID = incoming.browserLocator == old.id ? nil : incoming.browserLocator
             updated.id = old.id
             updated.itemID = incoming.itemID ?? (exactMatch ? old.itemID : nil)
+            updated.receiptTimestampMs = incoming.receiptTimestampMs ?? (exactMatch ? old.receiptTimestampMs : nil)
             updated.historyOffset = incoming.historyOffset
             updated.quote = incoming.quote ?? old.quote
             updated.senderKey = incoming.senderKey ?? old.senderKey
@@ -301,12 +312,14 @@ struct Snapshot: Decodable, Equatable {
     let messages: [Message]
     let historyOffset: Double
     let historyExtent: Double
+    let webReceipts: WebReadReceiptContext?
 }
 
 struct NetworkStatus: Equatable {
     var responses = 0
     var incomingFrames = 0
     var readersByThread: [String: [String: Set<String>]] = [:]
+    var webWatermarks: [String: [String: Int64]] = [:]
 }
 
 @MainActor
@@ -320,13 +333,16 @@ final class InstagramBrowser {
     private var notificationSession: String?
     private var session: String?
     private var directResponses: Set<String> = []
-    private var websocketIDs: Set<String> = []
+    private enum SocketKind { case instagram, lightspeed }
+    private var sockets: [String: [String: SocketKind]] = [:]
+    private var receiptViewerID: String?
     private var resolvingVideo = false
     private var videoResponseURL: URL?
     private var mediaChooserNode: Int?
     private var stickerSearchWasSet = false
     private(set) var network = NetworkStatus()
     var onDisconnect: (() -> Void)?
+    var onReadReceiptsChanged: (() -> Void)?
 
     init() throws {
         guard let source = Bundle.main.url(forResource: "DMPage", withExtension: "js") else {
@@ -390,8 +406,10 @@ final class InstagramBrowser {
         target = nil
         session = nil
         directResponses.removeAll()
-        websocketIDs.removeAll()
-        network = NetworkStatus()
+        sockets = notificationSession.flatMap { id in sockets[id].map { [id: $0] } } ?? [:]
+        network.responses = 0
+        network.incomingFrames = 0
+        network.readersByThread.removeAll()
     }
 
     func stop() async {
@@ -414,6 +432,8 @@ final class InstagramBrowser {
     func importInstagramCookies(_ parameters: [Fields]) async throws {
         do {
             _ = try await devTools.call("Storage.setCookies", ["cookies": parameters])
+            receiptViewerID = nil
+            network.webWatermarks.removeAll()
         } catch {
             throw SessionError.unavailable("Could not connect the Instagram session to Chromium.")
         }
@@ -423,7 +443,15 @@ final class InstagramBrowser {
         guard let fields = try await evaluate("(\(script)).snapshot()") as? Fields else {
             throw SessionError.unavailable("Reading Instagram DMs…")
         }
-        return try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: fields))
+        let snapshot = try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: fields))
+        if snapshot.loginRequired {
+            receiptViewerID = nil
+            network.webWatermarks.removeAll()
+        } else if let viewer = snapshot.webReceipts?.viewerID {
+            if let receiptViewerID, receiptViewerID != viewer { network.webWatermarks.removeAll() }
+            receiptViewerID = viewer
+        }
+        return snapshot
     }
 
     func notificationInbox() async throws -> [Conversation]? {
@@ -436,6 +464,8 @@ final class InstagramBrowser {
                 _ = try await devTools.call("Fetch.enable", ["patterns": [
                     ["urlPattern": "https://www.instagram.com/direct/t/*", "resourceType": "Document"]
                 ]], session: attached)
+                guard attached == notificationSession else { return nil }
+                _ = try await devTools.call("Network.enable", session: attached)
                 guard target == blankTarget else { return nil }
                 let opened = try await devTools.call("Page.navigate", [
                     "url": Self.origin.appending(path: "/direct/inbox/").absoluteString
@@ -459,6 +489,7 @@ final class InstagramBrowser {
     func closeNotificationInbox() {
         if let blankTarget { devTools.post("Target.closeTarget", ["targetId": blankTarget]) }
         blankTarget = nil
+        if let notificationSession { sockets.removeValue(forKey: notificationSession) }
         notificationSession = nil
     }
 
@@ -950,9 +981,15 @@ final class InstagramBrowser {
             devTools.post("Fetch.failRequest", ["requestId": id, "errorReason": "BlockedByClient"], session: inbox)
             return
         }
-        guard let session, event["sessionId"] as? String == session,
-              let params = event["params"] as? Fields, let id = params["requestId"] as? String else { return }
-        switch event["method"] as? String {
+        guard let eventSession = event["sessionId"] as? String,
+              eventSession == session || eventSession == notificationSession,
+              let method = event["method"] as? String, let params = event["params"] as? Fields else { return }
+        if method.hasPrefix("Network.webSocket"), let id = params["requestId"] as? String {
+            observeWebSocket(method, params: params, id: id, session: eventSession)
+            return
+        }
+        guard let session, eventSession == session, let id = params["requestId"] as? String else { return }
+        switch method {
         case "Page.fileChooserOpened":
             mediaChooserNode = params["backendNodeId"] as? Int
         case "Network.responseReceived":
@@ -973,14 +1010,40 @@ final class InstagramBrowser {
             Task { [weak self] in await self?.parseResponse(id: id, session: session) }
         case "Network.loadingFailed":
             directResponses.remove(id)
+        default:
+            break
+        }
+    }
+
+    private func observeWebSocket(_ method: String, params: Fields, id: String, session: String) {
+        switch method {
         case "Network.webSocketCreated":
             guard let url = (params["url"] as? String).flatMap(URL.init(string:)), let host = url.host,
                   host == "instagram.com" || host.hasSuffix(".instagram.com") else { return }
-            websocketIDs.insert(id)
+            let lightspeed = host == "gateway.instagram.com" && url.path == "/ws/lightspeed"
+            sockets[session, default: [:]][id] = lightspeed ? .lightspeed : .instagram
         case "Network.webSocketFrameReceived":
-            if websocketIDs.contains(id) { network.incomingFrames += 1 }
+            guard let kind = sockets[session]?[id] else { return }
+            if session == self.session { network.incomingFrames += 1 }
+            guard kind == .lightspeed, let frame = params["response"] as? Fields,
+                  frame["opcode"] as? Int == 2, let encoded = frame["payloadData"] as? String,
+                  encoded.utf8.count <= 512_000, let binary = Data(base64Encoded: encoded) else { return }
+            var changed = false
+            for receipt in InstagramReadReceipt.decode(from: binary) where receipt.participantFBID != receiptViewerID {
+                let previous = network.webWatermarks[receipt.threadFBID]?[receipt.participantFBID] ?? 0
+                guard receipt.watermarkMs > previous else { continue }
+                network.webWatermarks[receipt.threadFBID, default: [:]][receipt.participantFBID] = receipt.watermarkMs
+                changed = true
+            }
+            if changed {
+                if network.webWatermarks.count > 256,
+                   let oldest = network.webWatermarks.min(by: { ($0.value.values.max() ?? 0) < ($1.value.values.max() ?? 0) }) {
+                    network.webWatermarks.removeValue(forKey: oldest.key)
+                }
+                onReadReceiptsChanged?()
+            }
         case "Network.webSocketClosed":
-            websocketIDs.remove(id)
+            sockets[session]?.removeValue(forKey: id)
         default:
             break
         }

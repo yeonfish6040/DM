@@ -20,6 +20,7 @@
 		A8A97AE602C9032693B1D54E /* InboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A75CC843106A7BBCEE3BA8D /* InboxView.swift */; };
 		ADA68DDEF2CC7C3BF4A5C1BE /* InstagramLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD5A342DA5C66A3E757FB298 /* InstagramLoginView.swift */; };
 		D6578D6DFEEB2526EF199B1D /* InstagramBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DEB5492654B8D0A613B6079 /* InstagramBrowser.swift */; };
+		D6578D6DFEEB2526EF199B1E /* InstagramReadReceipts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DEB5492654B8D0A613B607A /* InstagramReadReceipts.swift */; };
 		F8D1E690099BED5E700FB800 /* DMPage.js in Resources */ = {isa = PBXBuildFile; fileRef = 162863E2E4DE702165DB7D79 /* DMPage.js */; };
 /* End PBXBuildFile section */
 
@@ -35,6 +36,7 @@
 		2A75CC843106A7BBCEE3BA8D /* InboxView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InboxView.swift; sourceTree = "<group>"; };
 		49007E99F2611CF08666D4B8 /* DevTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevTools.swift; sourceTree = "<group>"; };
 		6DEB5492654B8D0A613B6079 /* InstagramBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InstagramBrowser.swift; sourceTree = "<group>"; };
+		6DEB5492654B8D0A613B607A /* InstagramReadReceipts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstagramReadReceipts.swift; sourceTree = "<group>"; };
 		8002868C4078C307334741B6 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
 		A695D887FCE1F2474C640894 /* InstagramDM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = InstagramDM.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD5A342DA5C66A3E757FB298 /* InstagramLoginView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InstagramLoginView.swift; sourceTree = "<group>"; };
@@ -90,6 +92,7 @@
 				1FF62FA085E2CEB569474848 /* InboxModel.swift */,
 				2A75CC843106A7BBCEE3BA8D /* InboxView.swift */,
 				6DEB5492654B8D0A613B6079 /* InstagramBrowser.swift */,
+				6DEB5492654B8D0A613B607A /* InstagramReadReceipts.swift */,
 				04168DCD957A9AAC65D8D6B7 /* InstagramDMApp.swift */,
 				DD5A342DA5C66A3E757FB298 /* InstagramLoginView.swift */,
 				F2DA62A039F1C018348E18C3 /* LoginSession.swift */,
@@ -182,6 +185,7 @@
 				2291864D4B3BD516C7688ED6 /* InboxModel.swift in Sources */,
 				A8A97AE602C9032693B1D54E /* InboxView.swift in Sources */,
 				D6578D6DFEEB2526EF199B1D /* InstagramBrowser.swift in Sources */,
+				D6578D6DFEEB2526EF199B1E /* InstagramReadReceipts.swift in Sources */,
 				43233BF62B7E7334401C1C9A /* InstagramDMApp.swift in Sources */,
 				ADA68DDEF2CC7C3BF4A5C1BE /* InstagramLoginView.swift in Sources */,
 				A17520E4E2575E456175119E /* LoginSession.swift in Sources */,

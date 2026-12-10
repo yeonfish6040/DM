@@ -361,7 +361,10 @@ struct InboxView: View {
     private func transcript(_ id: String, viewportHeight: CGFloat) -> some View {
         let requestHistory = historyScrollAction(thread: id)
         let messages = model.messages
-        let receipt = Message.receiptMarker(in: messages, networkReaders: model.network.readersByThread[id] ?? [:])
+        let web = model.snapshot?.thread == id ? model.snapshot?.webReceipts : nil
+        let webWatermarks = web.flatMap { model.network.webWatermarks[$0.threadFBID] } ?? [:]
+        let receipt = Message.receiptMarker(in: messages, networkReaders: model.network.readersByThread[id] ?? [:],
+                                           web: web, realtimeWatermarks: webWatermarks)
         return ScrollViewReader { proxy in
             ScrollView {
                 // Measuring the loaded rows together keeps the splice stable as the clip moves.

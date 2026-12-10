@@ -864,6 +864,10 @@ final class InboxModel: ObservableObject {
         try createProfile()
         let instance = try InstagramBrowser()
         try instance.start(executable: executable, profile: profile)
+        instance.onReadReceiptsChanged = { [weak self, weak instance] in
+            guard let self, let instance, self.browser === instance else { return }
+            self.network = instance.network
+        }
         instance.onDisconnect = { [weak self, weak instance] in
             guard let self, self.browser === instance else { return }
             self.browser = nil

@@ -433,7 +433,84 @@
         return receipts;
     };
 
-    const parseMessages = (list, hasDedicatedList, people, historyOffset = 0, includeControls = false) => {
+    const relayIdentifier = (value) => {
+        if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+        return typeof value === 'string' && /^[\w$.-]+$/.test(value) ? value : null;
+    };
+    const relayMilliseconds = (value) => {
+        if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) return null;
+        const result = Number(value);
+        return Number.isSafeInteger(result) && result > 0 ? result : null;
+    };
+    const receiptContext = (route) => {
+        if (!route || typeof window.require !== 'function') return null;
+        try {
+            const module = window.require('WmiRelayEnvironmentProvider');
+            const provider = module?.default || module;
+            const account = window.require('CurrentUser');
+            const source = provider?.getInstance()?.getRelayEnvironment()?.getStore()?.getSource();
+            const viewerID = relayIdentifier((account?.default || account)?.getEIMU());
+            return source && viewerID ? { route, source, viewerID, thread: null, names: new Map() } : null;
+        } catch {
+            return null;
+        }
+    };
+    const receiptMessage = (row, content, context, outgoing) => {
+        if (!context) return null;
+        const fiberFor = node => {
+            const name = Object.keys(node).find(key => key.startsWith('__reactFiber$'));
+            return name ? node[name] : null;
+        };
+        let fiber = fiberFor(row) || fiberFor(content);
+        // The site's row component links both Relay fragments to the rendered message.
+        for (let level = 0; fiber && level < 24; level++, fiber = fiber.return) {
+            const props = fiber.memoizedProps;
+            const ref = props?.currentMessageRef || props?.slideMessageRef;
+            const threadRef = props?.viewerThreadRef;
+            if (typeof ref?.__id !== 'string' || typeof threadRef?.__id !== 'string') continue;
+            const message = context.source.get(ref.__id);
+            const thread = context.source.get(threadRef.__id);
+            const messageFBID = relayIdentifier(message?.thread_fbid);
+            const threadFBID = relayIdentifier(thread?.thread_fbid);
+            const fbid = messageFBID || threadFBID;
+            const key = relayIdentifier(thread?.thread_key);
+            const sender = relayIdentifier(message?.sender_fbid);
+            const timestamp = relayMilliseconds(message?.timestamp_ms);
+            if (!thread || !fbid || (threadFBID && threadFBID !== fbid)
+                || (key !== context.route && fbid !== context.route)
+                || !sender || (sender === context.viewerID) !== outgoing || timestamp === null) return null;
+            if (context.thread && context.thread.fbid !== fbid) return null;
+            context.thread ??= { fbid, record: thread };
+            return { timestamp, sender };
+        }
+        return null;
+    };
+    const receiptSnapshot = (context) => {
+        if (!context?.thread) return null;
+        for (const id of context.thread.record.users?.__refs ?? []) {
+            const user = context.source.get(id);
+            const reader = relayIdentifier(user?.interop_messaging_user_fbid);
+            const name = user?.full_name || user?.username;
+            if (reader && reader !== context.viewerID && typeof name === 'string' && name.trim()) {
+                if (!context.names.has(reader)) context.names.set(reader, name.trim());
+            }
+        }
+        const marks = new Map();
+        for (const id of context.thread.record.slide_read_receipts?.__refs ?? []) {
+            const record = context.source.get(id);
+            const reader = relayIdentifier(record?.participant_fbid);
+            const mark = relayMilliseconds(record?.watermark_timestamp_ms);
+            if (reader && reader !== context.viewerID && mark !== null) {
+                marks.set(reader, Math.max(marks.get(reader) ?? 0, mark));
+            }
+        }
+        return {
+            threadFBID: context.thread.fbid, viewerID: context.viewerID,
+            names: Object.fromEntries(context.names), watermarks: Object.fromEntries(marks)
+        };
+    };
+
+    const parseMessages = (list, hasDedicatedList, people, historyOffset = 0, includeControls = false, receiptsContext = null) => {
         const rows = all(messageNodes, list).filter(row =>
             !threadList()?.contains(row) && !row.closest('[aria-hidden="true"]')
             && (hasDedicatedList || row.hasAttribute('data-message-id') || row.hasAttribute('data-item-id')
@@ -471,6 +548,9 @@
             const person = outgoing ? people.own : groupParticipant(row) || people.peer;
             const senderID = row.getAttribute('data-sender-id');
             const sender = row.getAttribute('data-sender');
+            const receiptRecord = receiptMessage(row, content, receiptsContext, outgoing);
+            const author = sender || person?.name || null;
+            if (receiptRecord && !outgoing && author) receiptsContext.names.set(receiptRecord.sender, author);
             const senderKey = senderID ? 'id:' + senderID
                 : !sender && person?.handle ? 'handle:' + person.handle.toLowerCase() : null;
             const next = outerRows[start + index + 1];
@@ -488,10 +568,11 @@
                 })),
                 readers: [...new Set(receipts.flatMap(receipt => receipt.readers))],
                 seen: receipts.some(receipt => receipt.seen),
-                author: sender || person?.name || null,
+                author,
                 senderKey,
                 avatarURL: mediaURL(row.getAttribute('data-sender-avatar')) || person?.avatarURL || null,
-                outgoing, historyOffset, parsedReactions: messageReactions(row, content), quote: messageQuote(row),
+                outgoing, historyOffset, receiptTimestampMs: receiptRecord?.timestamp ?? null,
+                parsedReactions: messageReactions(row, content), quote: messageQuote(row),
                 delivery: outgoing && (row.matches(sendingStatus) || all(sendingStatus, row).some(visible)) ? 'sending' : null,
                 ...(includeControls ? { row, content } : {})
             }];
@@ -1005,8 +1086,9 @@
         const pendingSwitch = window[transcriptSwitchKey];
         const oldTranscriptVisible = !!(thread && list && pendingSwitch && thread !== pendingSwitch.thread
             && all(messageNodes, list).some(node => pendingSwitch.oldNodes.get(node) === node.textContent));
+        const receiptsContext = receiptContext(thread);
         const messages = thread && list && !oldTranscriptVisible
-            ? parseMessages(list, !!dedicatedList, people, history.offset) : [];
+            ? parseMessages(list, !!dedicatedList, people, history.offset, false, receiptsContext) : [];
         const transcriptLoading = list?.getAttribute('aria-busy') === 'true'
             || !!list?.querySelector('[role="progressbar"], [aria-busy="true"]');
         const threadReady = !oldTranscriptVisible && !!thread && (messages.length > 0
@@ -1020,6 +1102,7 @@
             remoteTyping: threadReady && remoteTyping(dedicatedList),
             inboxReady: visible(threadList()) || conversations.length > 0 || !!field || !!dedicatedList,
             thread, title: text(heading), threadAvatarURL: imageURL(avatarIn(liveHeader)), canSend: !!field, conversations, messages,
+            webReceipts: receiptSnapshot(receiptsContext),
             historyOffset: history.offset, historyExtent: history.extent,
             inboxScrollTop: scrollTop,
             inboxCanAdvance: !!area && Math.ceil(scrollTop + area.clientHeight) < area.scrollHeight
