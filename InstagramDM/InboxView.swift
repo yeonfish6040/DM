@@ -1111,9 +1111,9 @@ private struct StickerPicker: View {
                             Button {
                                 Task { if await model.sendSticker(option, thread: thread) { dismiss() } }
                             } label: {
-                                AsyncImage(url: option.thumbnailURL) { image in
-                                    image.resizable().scaledToFit()
-                                } placeholder: {
+                                StickerArtwork(url: option.thumbnailURL, pixelSize: 144) {
+                                    RoundedRectangle(cornerRadius: 6).fill(palette.field)
+                                } failure: {
                                     RoundedRectangle(cornerRadius: 6).fill(palette.field)
                                 }
                                 .frame(height: 72)
@@ -1223,7 +1223,7 @@ private struct AttachmentCard: View {
     var body: some View {
         Button(action: open) {
             Group {
-                if let url = attachment.thumbnailURL {
+                if let url = attachment.kind == .sticker ? attachment.sourceURL ?? attachment.thumbnailURL : attachment.thumbnailURL {
                     thumbnail(url)
                 } else {
                     HStack(spacing: 10) {
@@ -1278,18 +1278,27 @@ private struct AttachmentCard: View {
         let height: CGFloat = sticker ? 124 : (story ? width * 16 / 9 : 142)
         return ZStack(alignment: .bottomTrailing) {
             Rectangle().fill(sticker ? Color.clear : palette.field)
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable()
-                        .aspectRatio(contentMode: sticker || story ? .fit : .fill)
-                        .scaleEffect(hovered && !reduceMotion ? 1.025 : 1)
-                case .failure:
-                    Image(systemName: attachment.kind.symbol).foregroundStyle(palette.muted)
-                default:
-                    ProgressView().controlSize(.small)
+            Group {
+                if sticker {
+                    StickerArtwork(url: url, pixelSize: 248) {
+                        ProgressView().controlSize(.small)
+                    } failure: {
+                        Image(systemName: attachment.kind.symbol).foregroundStyle(palette.muted)
+                    }
+                } else {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().aspectRatio(contentMode: story ? .fit : .fill)
+                        case .failure:
+                            Image(systemName: attachment.kind.symbol).foregroundStyle(palette.muted)
+                        default:
+                            ProgressView().controlSize(.small)
+                        }
+                    }
                 }
             }
+            .scaleEffect(hovered && !reduceMotion ? 1.025 : 1)
             .frame(width: width, height: height)
             if attachment.kind != .image && !sticker && !story {
                 HStack(spacing: 5) {
@@ -1331,6 +1340,12 @@ private struct MediaPreview: View {
                     Text("Unable to Play.").foregroundStyle(palette.muted)
                 } else if (attachment.kind == .video || attachment.kind == .audio), attachment.sourceURL != nil {
                     ProgressView("Preparing Playback…")
+                } else if attachment.kind == .sticker, let url = attachment.sourceURL ?? attachment.thumbnailURL {
+                    StickerArtwork(url: url, pixelSize: 720) {
+                        ProgressView()
+                    } failure: {
+                        Text("Could Not Load the Preview.").foregroundStyle(palette.muted)
+                    }
                 } else if let url = attachment.thumbnailURL {
                     AsyncImage(url: url) { phase in
                         switch phase {

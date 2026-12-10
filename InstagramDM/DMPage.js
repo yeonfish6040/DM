@@ -35,6 +35,8 @@
     const mediaURL = (value) => allowedURL(value, ['instagram.com', 'cdninstagram.com', 'fbcdn.net', 'cdn.fbsbx.com']);
     const instagramURL = (value) => allowedURL(value, ['instagram.com']);
     const imageURL = (img) => mediaURL(img?.currentSrc || img?.src || img?.getAttribute('src'));
+    const stickerImageURL = (image) => allowedURL(image.currentSrc || image.src,
+        ['instagram.com', 'cdninstagram.com', 'fbcdn.net', 'cdn.fbsbx.com', 'giphy.com', 'tenor.com']);
     const profileLabel = (value) => value?.match(/^(.+?)님의 프로필 사진$/)?.[1]
         || value?.match(/^(.+?)['’]s profile (?:picture|photo)$/i)?.[1]
         || value?.match(/^profile (?:picture|photo) of (.+)$/i)?.[1] || null;
@@ -247,12 +249,12 @@
         }
         const isSticker = (image) => {
             if (image.closest('[data-sticker], [data-sticker-id], [data-attachment-type="sticker"]')
-                || /^(?:스티커|sticker|animated sticker|gif sticker)$/i.test(image.alt || label(image) || label(image.closest('[role="button"]')))) {
+                || /^(?:스티커|움짤|sticker|animated sticker|gif(?: sticker)?)$/i.test(image.alt || label(image) || label(image.closest('[role="button"]')))) {
                 return true;
             }
             const width = Number(image.getAttribute('width'));
             const height = Number(image.getAttribute('height'));
-            const asset = imageURL(image);
+            const asset = stickerImageURL(image);
             // Instagram's sticker-only rows also use an unlabelled, non-interactive square WebP.
             return !text(content) && !image.closest('button,[role="button"],a[href]')
                 && width > 0 && width <= 180 && width === height
@@ -262,7 +264,8 @@
             if (avatarLabel(image) || handleFor(image.closest('a[href]'))) return false;
             const width = Number(image.getAttribute('width'));
             const height = Number(image.getAttribute('height'));
-            return imageURL(image) && (isSticker(image) || !(width > 0 && height > 0 && width <= 48 && height <= 48));
+            if (isSticker(image)) return !!stickerImageURL(image);
+            return !!imageURL(image) && !(width > 0 && height > 0 && width <= 48 && height <= 48);
         });
         const isStory = share && /^\/stories\//.test(new URL(share).pathname)
             || content.matches('[data-attachment-type="story"], [aria-label="스토리"], [aria-label="Story"]')
@@ -279,9 +282,11 @@
             add('share', imageURL(images.at(-1)), share);
         } else {
             for (const image of images) {
-                const url = imageURL(image);
+                const sticker = isSticker(image);
+                const url = sticker ? stickerImageURL(image) : imageURL(image);
+                if (!url) continue;
                 if (attachments.some(attachment => attachment.thumbnailURL === url)) continue;
-                if (isSticker(image)) {
+                if (sticker) {
                     add('sticker', url, url);
                     continue;
                 }
@@ -1006,8 +1011,6 @@
         trigger.click();
         return true;
     };
-    const stickerImageURL = (image) => allowedURL(image.currentSrc || image.src,
-        ['instagram.com', 'cdninstagram.com', 'fbcdn.net', 'cdn.fbsbx.com', 'giphy.com', 'tenor.com']);
     const stickerChoices = () => {
         const picker = stickerPicker();
         if (!picker) return null;
